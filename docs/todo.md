@@ -9,6 +9,7 @@ Open work after the groups scaling (2026-11-27). Results live on the eval server
 3. Report the inline vs search numbers on the groups SEP (modelcontextprotocol/progressive-disclosure-wg#19): the draft does not say how a client presents groups, and that choice decides whether groups scale.
 4. Judge agreement sample (judge vs keyword vs manual on a subset).
 5. Reasoning effort `high` arm, to separate the interface effect from the reasoning budget.
+6. Measure what only hypermedia gives (review 2026-11-29): state-dependent affordances through inline `hydra:operation` (e.g. "publish" only on drafts; the demo emits none today, so Phase 3 is never exercised), permission-filtered operations, server-side evolution without client changes, wrong-target writes on nested IRIs (minable from existing transcripts). Until then the measured benefit of A is lazy loading, which GS reproduces without hypermedia.
 
 ## Analysis
 
