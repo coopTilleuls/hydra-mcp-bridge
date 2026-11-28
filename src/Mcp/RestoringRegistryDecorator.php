@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Mcp;
 
 use App\ApiResource\InvokeApiOperation;
+use App\Mcp\Groups\ToolGroups;
 use Mcp\Capability\Registry\PromptReference;
 use Mcp\Capability\Registry\ResourceReference;
 use Mcp\Capability\Registry\ResourceTemplateReference;
@@ -34,6 +35,7 @@ final class RestoringRegistryDecorator implements RegistryInterface, ResetInterf
         private readonly RegistryInterface $inner,
         private readonly DynamicToolRegistry $dynamicToolRegistry,
         private readonly DiscoveryModeResolver $modeResolver,
+        private readonly ToolGroups $toolGroups,
     ) {
     }
 
@@ -41,8 +43,13 @@ final class RestoringRegistryDecorator implements RegistryInterface, ResetInterf
     {
         $this->restoreIfNeeded();
         $page = $this->inner->getTools($limit, $cursor);
+        $tools = array_filter($page->references, fn (Tool $tool): bool => $this->isVisible($tool->name));
 
-        return new Page(array_filter($page->references, fn (Tool $tool): bool => $this->isVisible($tool->name)), $page->nextCursor);
+        if (DiscoveryMode::Flat === $this->modeResolver->current() && null === $page->nextCursor) {
+            $tools = [...$tools, ...array_map(ToolGroups::definition(...), $this->toolGroups->all())];
+        }
+
+        return new Page($tools, $page->nextCursor);
     }
 
     public function getTool(string $name): ToolReference
@@ -183,7 +190,7 @@ final class RestoringRegistryDecorator implements RegistryInterface, ResetInterf
         return match ($this->modeResolver->current()) {
             DiscoveryMode::Static => !$dynamic,
             DiscoveryMode::Dynamic => InvokeApiOperation::TOOL_NAME !== $name,
-            DiscoveryMode::Groups => !$dynamic && InvokeApiOperation::TOOL_NAME !== $name,
+            DiscoveryMode::Groups, DiscoveryMode::Flat => !$dynamic && InvokeApiOperation::TOOL_NAME !== $name,
         };
     }
 

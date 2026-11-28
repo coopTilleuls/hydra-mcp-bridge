@@ -15,10 +15,11 @@ export const EVAL_LOG_DIR = resolve(PROJECT_ROOT, 'var/eval');
 export const RESULTS_DIR = process.env.EVAL_RESULTS_DIR ?? resolve(PROJECT_ROOT, 'var/eval/results');
 export const MCP_CACHE_DIR = resolve(PROJECT_ROOT, 'var/cache/dev/mcp');
 
-// Prepended to the task prompt. condition-a.md is SYSTEM_PROMPT.md as the March 2026 runs used it
-// (removed from run.mjs in 98eda22, after those runs), kept verbatim, old tool name included.
+// Prepended to the task prompt. condition-a.md descends from the SYSTEM_PROMPT.md the March 2026 runs used.
+// Before 2026-11-29 the A and G prompts named the tool read_hydra_resource instead of read_api_resource.
 export const SYSTEM_PROMPTS = {
   A: resolve(PROJECT_ROOT, 'eval/prompts/condition-a.md'),
+  F: resolve(PROJECT_ROOT, 'eval/prompts/condition-f.md'),
   G: resolve(PROJECT_ROOT, 'eval/prompts/condition-g.md'),
   GS: resolve(PROJECT_ROOT, 'eval/prompts/condition-g.md'),
 };

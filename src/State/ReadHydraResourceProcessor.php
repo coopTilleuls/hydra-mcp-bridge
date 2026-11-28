@@ -70,7 +70,7 @@ final class ReadHydraResourceProcessor implements ProcessorInterface
             $expanded = new JsonLdDocument([]);
         }
 
-        if (DiscoveryMode::Groups === $mode) {
+        if (\in_array($mode, [DiscoveryMode::Groups, DiscoveryMode::Flat], true)) {
             return new CallToolResult([new TextContent($content)]);
         }
 

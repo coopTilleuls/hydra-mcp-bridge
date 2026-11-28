@@ -22,7 +22,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import { TASKS, PROBE } from './tasks.mjs';
 import { evaluateGoal } from './grade.mjs';
@@ -49,6 +49,7 @@ function parseArgs() {
     skipReset: false,
     skipExisting: false,
     probe: false,
+    systemPrompt: undefined, // path, or 'none'; undefined = the condition's default
     condition: 'A', // A = Hydra gateway (dynamic tools), B = OpenAPI static, C = Hydra gateway (static tools), G = Hydra gateway (groups)
   };
 
@@ -69,10 +70,11 @@ function parseArgs() {
       case '--skip-reset': opts.skipReset = true; break;
       case '--skip-existing': opts.skipExisting = true; break;
       case '--probe': opts.probe = true; break;
+      case '--system-prompt': opts.systemPrompt = val ?? args[++i]; break;
       case '--condition': {
         const v = (val ?? args[++i])?.toUpperCase();
-        if (!['A', 'B', 'C', 'G', 'GS'].includes(v)) {
-          console.error('--condition must be A (Hydra gateway), B (OpenAPI static), C (Hydra gateway, static tools), G (Hydra gateway, groups) or GS (Hydra gateway, groups found by search)');
+        if (!['A', 'B', 'C', 'F', 'G', 'GS'].includes(v)) {
+          console.error('--condition must be A (Hydra gateway), B (OpenAPI static), C (Hydra gateway, static tools), F (Hydra gateway, every typed tool listed), G (Hydra gateway, groups) or GS (Hydra gateway, groups found by search)');
           process.exit(1);
         }
         opts.condition = v;
@@ -300,6 +302,16 @@ function preflightGatewayMode(condition) {
     return;
   }
 
+  if (condition === 'F') {
+    if (toolNames.length < 2 || toolNames.includes('invoke_api_operation')) {
+      console.error(`Gateway mode mismatch: condition F needs every typed tool in tools/list (tools: ${toolNames.join(', ') || 'none'}).`);
+      console.error('Fix, from the repo root: HYDRA_LEGACY_DISCOVERY=flat docker compose up -d');
+      process.exit(1);
+    }
+    console.log(`Gateway mode OK: flat (${toolNames.length} tools)\n`);
+    return;
+  }
+
   const isStatic = toolNames.includes('invoke_api_operation');
   if (isStatic !== expectStatic) {
     const running = isStatic ? 'static' : 'dynamic';
@@ -321,11 +333,12 @@ async function main() {
     A: 'A (Hydra gateway)',
     B: 'B (OpenAPI static)',
     C: 'C (Hydra gateway, static tools)',
+    F: 'F (Hydra gateway, every typed tool listed)',
     G: 'G (Hydra gateway, groups)',
     GS: 'GS (Hydra gateway, groups found by search)',
   }[opts.condition];
-  const cwd = { A: TEST_HYDRA_DIR, B: TEST_OPENAPI_DIR, C: TEST_HYDRA_DIR, G: TEST_HYDRA_GROUPS_DIR, GS: TEST_HYDRA_GROUPS_SEARCH_DIR }[opts.condition];
-  const systemPromptFile = SYSTEM_PROMPTS[opts.condition] ?? null;
+  const cwd = { A: TEST_HYDRA_DIR, B: TEST_OPENAPI_DIR, C: TEST_HYDRA_DIR, F: TEST_HYDRA_DIR, G: TEST_HYDRA_GROUPS_DIR, GS: TEST_HYDRA_GROUPS_SEARCH_DIR }[opts.condition];
+  const systemPromptFile = opts.systemPrompt === 'none' ? null : opts.systemPrompt ? resolve(opts.systemPrompt) : SYSTEM_PROMPTS[opts.condition] ?? null;
   const systemPrompt = systemPromptFile ? readFileSync(systemPromptFile, 'utf-8') : '';
 
   // Filter tasks

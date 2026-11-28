@@ -975,6 +975,84 @@ class McpEndpointTest extends WebTestCase
         $this->assertSame(['invoke_api_operation', 'read_api_resource'], $this->statelessToolNames(3), 'Without the extension the static view is unchanged');
     }
 
+    public function testGroupsToolListIsUnchanged(): void
+    {
+        $calls = [];
+        static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
+        static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
+        $this->browser->disableReboot();
+
+        $sid = $this->initializeGroupsSession();
+
+        $this->assertSame(['read_api_resource'], array_keys($this->getToolsByName($sid, 1)));
+    }
+
+    public function testFlatModeListsEveryGroupToolUpFront(): void
+    {
+        $calls = [];
+        static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
+        static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
+        $this->browser->disableReboot();
+
+        $groupsSid = $this->initializeGroupsSession();
+        $expected = [];
+        foreach (['book', 'review'] as $i => $group) {
+            foreach ($this->jsonRpc($groupsSid, $i + 1, 'groups/get', ['name' => $group])['result']['tools'] as $tool) {
+                $expected[$tool['name']] ??= $tool;
+            }
+        }
+
+        $sid = $this->initializeSession();
+        $listed = $this->jsonRpc($sid, 10, 'tools/list')['result']['tools'] ?? [];
+
+        $names = array_column($listed, 'name');
+        $this->assertSame(['read_api_resource', ...array_keys($expected)], $names);
+        $this->assertSame(array_values($expected), \array_slice($listed, 1));
+        $this->assertNotContains('invoke_api_operation', $names);
+
+        $this->discoverTools($sid, '/books');
+        $this->assertSame($names, array_column($this->jsonRpc($sid, 11, 'tools/list')['result']['tools'] ?? [], 'name'), 'Reading never changes the list');
+        $this->assertSame([], array_filter($this->lastSseMessages, static fn (array $message): bool => 'notifications/tools/list_changed' === ($message['method'] ?? null)));
+    }
+
+    public function testFlatModeToolsRunLikeGroupTools(): void
+    {
+        $calls = [];
+        static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
+        static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
+        $this->browser->disableReboot();
+
+        $sid = $this->initializeSession();
+        $this->jsonRpc($sid, 1, 'tools/call', ['name' => 'post_book', 'arguments' => ['title' => 'Ilium']]);
+        $created = $this->jsonRpc($sid, 2, 'tools/call', ['name' => 'create_review', 'arguments' => ['book' => '/books/dune', 'body' => 'Spice', 'rating' => 5]]);
+        $this->assertArrayNotHasKey('error', $created, json_encode($created));
+
+        $writes = array_map(static fn (array $call): array => \array_slice($call, 0, 2), array_values(array_filter($calls, static fn (array $call): bool => 'GET' !== $call[0])));
+        $this->assertSame([['POST', 'https://localhost/books'], ['POST', 'https://localhost/books/dune/reviews']], $writes);
+    }
+
+    public function testFlatModeReadReturnsRawContentWithoutDiscovery(): void
+    {
+        $calls = [];
+        static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
+        static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
+        $this->browser->disableReboot();
+
+        $sid = $this->initializeSession();
+        $read = $this->jsonRpc($sid, 1, 'tools/call', ['name' => 'read_api_resource', 'arguments' => ['uri' => '/books']]);
+
+        $this->assertArrayNotHasKey('error', $read, json_encode($read));
+        $this->assertSame([], array_filter($this->lastSseMessages, static fn (array $message): bool => 'notifications/tools/list_changed' === ($message['method'] ?? null)));
+        $this->assertSame([], array_filter($calls, static fn (array $call): bool => str_contains($call[1], 'docs.jsonld')), 'No docs fetch for a plain read');
+    }
+
+    public function testFlatModeInitializeHasNoInstructions(): void
+    {
+        static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
+
+        $this->assertSame('', $this->initializeInstructions());
+    }
+
     public function testDynamicModeInitializeDescribesTypedTools(): void
     {
         $instructions = $this->initializeInstructions();

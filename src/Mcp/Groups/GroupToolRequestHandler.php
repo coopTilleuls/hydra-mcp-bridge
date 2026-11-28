@@ -33,7 +33,7 @@ final readonly class GroupToolRequestHandler implements RequestHandlerInterface
     public function supports(Request $request): bool
     {
         return $request instanceof CallToolRequest
-            && DiscoveryMode::Groups === $this->modeResolver->current()
+            && \in_array($this->modeResolver->current(), [DiscoveryMode::Groups, DiscoveryMode::Flat], true)
             && null !== $this->groups->find($request->name);
     }
 

@@ -14,4 +14,7 @@ enum DiscoveryMode: string
 
     /** read_api_resource alone in tools/list, the typed tools of each class served as groups (io.modelcontextprotocol/groups). */
     case Groups = 'groups';
+
+    /** Control condition: read_api_resource plus every typed tool of every group, all listed up front. */
+    case Flat = 'flat';
 }

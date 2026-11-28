@@ -36,14 +36,16 @@ final readonly class DynamicModeInstructions
             return;
         }
 
-        $instructions = match ($this->modeResolver->forSession($event->getSession(), $event->getRequest())) {
-            DiscoveryMode::Dynamic => $this->instructions,
-            DiscoveryMode::Groups => $this->groupsInstructions,
-            DiscoveryMode::Static => null,
-        };
-        if (null === $instructions) {
+        $mode = $this->modeResolver->forSession($event->getSession(), $event->getRequest());
+        if (DiscoveryMode::Static === $mode) {
             return;
         }
+
+        $instructions = match ($mode) {
+            DiscoveryMode::Dynamic => $this->instructions,
+            DiscoveryMode::Groups => $this->groupsInstructions,
+            DiscoveryMode::Flat => null,
+        };
 
         $event->setResponse(new Response($response->id, new InitializeResult(
             $result->capabilities,

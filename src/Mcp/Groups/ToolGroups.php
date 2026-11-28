@@ -9,6 +9,7 @@ use App\JsonLd\JsonLdDocument;
 use App\Mcp\ApiDocumentation;
 use App\Mcp\HydraResponseParser;
 use App\Mcp\StoredAffordance;
+use Mcp\Schema\Tool;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -76,6 +77,26 @@ final class ToolGroups implements ResetInterface
         }
 
         return $this->tools[$name] ??= [...$this->classOperations($group), ...$this->searches($group)];
+    }
+
+    /**
+     * @return list<StoredAffordance> every group's tools in group then tool order, a tool shared by groups once
+     */
+    public function all(): array
+    {
+        $all = [];
+        foreach (array_keys($this->groups()) as $name) {
+            foreach ($this->tools($name) ?? [] as $tool) {
+                $all[$tool->name] ??= $tool;
+            }
+        }
+
+        return array_values($all);
+    }
+
+    public static function definition(StoredAffordance $tool): Tool
+    {
+        return new Tool($tool->name, null, $tool->inputSchema, $tool->description, null);
     }
 
     public function find(string $toolName): ?StoredAffordance
