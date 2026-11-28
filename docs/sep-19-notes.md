@@ -38,11 +38,11 @@ Search column: client with the list-all fallback (fork 98b19409dd).
 - At 19 operations flat is cheapest (agrees with helloeve).
 - Pass rates on the full grid (/57, judge applied): luna flat 54, inline 57, search 57; gemini 51 / 54 / 49; deepseek 54 / 54 / 52 (search with the list-all fallback). Groups do not cost success.
 - First-step prompt (tool definitions): inline grows with the API (luna 1.6k → 3.3k, gemini 4.4k → 6.2k, deepseek 2.9k → 4.7k), search stays flat.
-- Inline stays at or under search on every model up to 519 operations (luna converges, 26.2k vs 26.6k). Differences under ~15% are noise at k=3.
+- Inline and search are indistinguishable end to end from 19 to 519 operations: at 519, luna 26.2k vs 22.4k, deepseek 33.7k vs 35.2k, gemini 33.4k vs 38.9k, and paired by task the sign flips on every model. Identical GS reruns on luna gave 23.0k / 26.6k / 22.4k at 519. Use the first-step probe (deterministic) for the per-step cost, not these means.
 
 ## Points for the spec
 
-1. Client presentation decides most of the cost. Inline grows with the catalog, search does not, but inline stayed cheaper overall up to 519 operations on all three models, converging on luna. Search pays one extra step, inline pays a growing prompt: where they cross depends on the model and lies beyond 519 operations here.
+1. Client presentation decides how the cost grows. Inline adds about 17–18 tokens per group to every step (first-step probe, deterministic), search stays constant but pays an extra step. End to end the two are within noise up to 519 operations, so neither is a clear default.
 2. Search alone needs a way to enumerate. Without it deepseek called `find_groups("a")`, `find_groups("*")` on T3.4 when it could not name the group, 584k–905k tokens per run. With an empty query returning group names (names only), those runs dropped to 112k–127k (one outlier at 762k from retrying a failing write, not searching). A client offering search should also be able to list (a SHOULD on the client side?).
 
 Method and raw results: `docs/research-log.md`.

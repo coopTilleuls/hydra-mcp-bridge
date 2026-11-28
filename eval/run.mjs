@@ -216,7 +216,9 @@ function saveResult(result, condSuffix) {
   mkdirSync(RESULTS_DIR, { recursive: true });
   const slug = result.modelSlug.replace(/\//g, '_');
   const filename = `${result.taskId}_${condSuffix}_${slug}_${result.run}.json`;
-  writeFileSync(join(RESULTS_DIR, filename), JSON.stringify(result, null, 2));
+  const path = join(RESULTS_DIR, filename);
+  writeFileSync(path, JSON.stringify(result, null, 2));
+  return path;
 }
 
 // ─── Gateway mode preflight ─────────────────────────────────────────────────
@@ -472,8 +474,7 @@ async function main() {
           stderr: cliResult.stderr || null,
         };
 
-        saveResult(resultObj, condSuffix);
-        console.log(`  Saved: var/eval/results/${task.id}_${condSuffix}_${slug.replace(/\//g, '_')}_${run}.json`);
+        console.log(`  Saved: ${saveResult(resultObj, condSuffix)}`);
 
         const abortReasons = guard.check(resultObj);
         if (abortReasons.length > 0) {
