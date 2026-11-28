@@ -5,7 +5,7 @@ Open work after the groups scaling (2026-11-27). Results live on the eval server
 ## Next
 
 1. Done 2026-11-28: G/GS full grid, judge on all conditions, scaling on the 3 models, measured M6 (research log). The luna G plateau was a stale `cache.app` (fixed in the server scripts, luna G/GS scaling and the probes rerun 2026-11-28). `find_groups` now lists group names on an empty or unmatched query (fork 98b19409dd), GS rerun everywhere (research log).
-2. Track the server setup in the repo: `oc-isolated.sh` (parametrized by `EVAL_OC_IMAGE`), `runner/` and `runner-groups/` Dockerfiles, `scaling-*.sh`, `parity-then-g.sh`, `env.sh`. Reproducing a run currently depends on files only present on the server.
+2. Done 2026-11-28: server setup tracked in `eval/server/` (scripts, Dockerfiles, OpenCode projects, compose overrides).
 3. Report the inline vs search numbers on the groups SEP (modelcontextprotocol/progressive-disclosure-wg#19): the draft does not say how a client presents groups, and that choice decides whether groups scale.
 4. Judge agreement sample (judge vs keyword vs manual on a subset).
 5. Reasoning effort `high` arm, to separate the interface effect from the reasoning budget.

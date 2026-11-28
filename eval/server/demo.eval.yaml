@@ -1,0 +1,28 @@
+# Eval-only override: loopback-only port, no pwa/keycloak, reachable as demo-api on the hydra-eval network.
+services:
+  php:
+    depends_on: !override
+      database:
+        condition: service_started
+    environment:
+      SERVER_NAME: "localhost, :80"
+      TRUSTED_HOSTS: ".*"
+      MERCURE_EXTRA_DIRECTIVES: ""
+      EVAL_EXTRA_RESOURCES: ${EVAL_EXTRA_RESOURCES:-0}
+    ports: !override
+      - "127.0.0.1:18143:443"
+    networks:
+      default: {}
+      hydra-eval:
+        aliases: [demo-api]
+  database:
+    ports: !reset []
+  pwa:
+    profiles: [disabled]
+  keycloak:
+    profiles: [disabled]
+  keycloak-database:
+    profiles: [disabled]
+networks:
+  hydra-eval:
+    name: hydra-eval

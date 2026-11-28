@@ -1,0 +1,15 @@
+services:
+  php:
+    environment:
+      HYDRA_API_BASE_URL: http://demo-api
+      MERCURE_EXTRA_DIRECTIVES: ""
+    volumes:
+      - ./var:/app/var
+    ports: !override
+      - "127.0.0.1:18200:443"
+    networks:
+      default: {}
+      hydra-eval: {}
+networks:
+  hydra-eval:
+    external: true
