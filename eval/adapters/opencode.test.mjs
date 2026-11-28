@@ -49,5 +49,12 @@ test('counts cache writes in the prompt tokens of each step', () => {
     cacheCreationTokens: 1545,
     promptTokens: 3013,
     stepPromptTokens: [1465, 1548],
+    cost: null,
   });
+});
+
+test('sums the cost OpenRouter bills for each step', () => {
+  const step = cost => ({ type: 'step_finish', part: { tokens: { input: 1, output: 1, reasoning: 0, cache: { write: 0, read: 0 } }, cost } });
+
+  assert.equal(sumUsage([step(0.000260675), step(0.0001)]).cost, 0.000360675);
 });

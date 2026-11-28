@@ -132,6 +132,7 @@ export function runTask(prompt, systemPrompt, { timeoutMs = 120_000, cwd, model 
 export function sumUsage(events) {
   let input = 0, output = 0, reasoning = 0, cacheRead = 0, cacheWrite = 0;
   const stepPromptTokens = [];
+  let cost = null;
   for (const ev of events) {
     if (ev.type === 'step_finish' && ev.part?.tokens) {
       const t = ev.part.tokens;
@@ -141,6 +142,7 @@ export function sumUsage(events) {
       reasoning += t.reasoning || 0;
       cacheRead += t.cache?.read || 0;
       cacheWrite += t.cache?.write || 0;
+      if (typeof ev.part.cost === 'number') cost = (cost ?? 0) + ev.part.cost;
     }
   }
   if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return null;
@@ -156,5 +158,7 @@ export function sumUsage(events) {
     promptTokens: input + cacheRead + cacheWrite,
     // The first step's prompt is the system prompt, the tool definitions and the user message: the probe measures it.
     stepPromptTokens,
+    // USD billed by OpenRouter (OpenCode copies usage.cost into each step), null when no step reported one.
+    cost: cost === null ? null : Math.round(cost * 1e9) / 1e9,
   };
 }
