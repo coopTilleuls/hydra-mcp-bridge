@@ -24,7 +24,6 @@ class McpEndpointTest extends WebTestCase
     protected function setUp(): void
     {
         $this->browser = static::createClient();
-        static::getContainer()->get('cache.app')->clear();
     }
 
     /**
@@ -1022,6 +1021,7 @@ class McpEndpointTest extends WebTestCase
         static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
         static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
         $this->browser->disableReboot();
+        static::getContainer()->get('cache.app')->clear();
 
         $sid = $this->initializeSession();
         $first = $this->jsonRpc($sid, 1, 'tools/list')['result']['tools'] ?? [];
@@ -1040,6 +1040,7 @@ class McpEndpointTest extends WebTestCase
         static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
         static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
         $this->browser->disableReboot();
+        static::getContainer()->get('cache.app')->clear();
 
         $sid = $this->initializeSession();
         $this->jsonRpc($sid, 1, 'tools/call', ['name' => 'search_books', 'arguments' => ['title' => 'Dune']]);

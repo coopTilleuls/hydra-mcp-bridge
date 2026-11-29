@@ -12,6 +12,8 @@ use App\Mcp\StoredAffordance;
 use Mcp\Schema\Tool;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\ItemInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
@@ -30,13 +32,18 @@ final class ToolGroups implements ResetInterface
     /** @var array<string, list<StoredAffordance>> */
     private array $tools = [];
 
+    /** @var array<string, list<StoredAffordance>> by collection URL */
+    private array $collectionSearches = [];
+
     public function __construct(
         #[Autowire(service: 'hydra.client')]
         private readonly HttpClientInterface $hydraClient,
         private readonly ApiDocumentation $documentation,
         private readonly Expander $expander,
         private readonly HydraResponseParser $parser,
+        private readonly CacheInterface $cache,
         private readonly LoggerInterface $logger,
+        private readonly int $ttl = 300,
     ) {
     }
 
@@ -129,6 +136,7 @@ final class ToolGroups implements ResetInterface
     {
         $this->api = null;
         $this->tools = [];
+        $this->collectionSearches = [];
     }
 
     /**
@@ -157,22 +165,45 @@ final class ToolGroups implements ResetInterface
                 continue;
             }
 
-            try {
-                $collection = json_decode($this->hydraClient->request('GET', $api['links'][$link])->getContent(), false, 512, \JSON_THROW_ON_ERROR);
-                $expanded = $this->expander->expand(clone $collection);
-            } catch (\Throwable $e) {
-                $this->logger->warning('Failed to read a collection for its search', ['link' => $link, 'error' => $e->getMessage()]);
-                continue;
-            }
-
-            foreach ($this->parser->extractAffordances($expanded, $collection, $api['links']) as $affordance) {
-                if ('search' === $affordance->type) {
-                    $searches[] = $affordance;
-                }
-            }
+            array_push($searches, ...$this->collectionSearches($link, $api['links'][$link], $api['links']));
         }
 
         return $searches;
+    }
+
+    /**
+     * @param array<string, string> $links
+     *
+     * @return list<StoredAffordance>
+     */
+    private function collectionSearches(string $link, string $url, array $links): array
+    {
+        if (isset($this->collectionSearches[$url])) {
+            return $this->collectionSearches[$url];
+        }
+
+        try {
+            $stored = $this->cache->get('hydra_searches.'.hash('xxh128', $url), function (ItemInterface $item) use ($url, $links): array {
+                $item->expiresAfter($this->ttl);
+                $collection = json_decode($this->hydraClient->request('GET', $url)->getContent(), false, 512, \JSON_THROW_ON_ERROR);
+                $expanded = $this->expander->expand(clone $collection);
+
+                $searches = [];
+                foreach ($this->parser->extractAffordances($expanded, $collection, $links) as $affordance) {
+                    if ('search' === $affordance->type) {
+                        $searches[] = get_object_vars($affordance);
+                    }
+                }
+
+                return $searches;
+            });
+        } catch (\Throwable $e) {
+            $this->logger->warning('Failed to read a collection for its search', ['link' => $link, 'error' => $e->getMessage()]);
+
+            return $this->collectionSearches[$url] = [];
+        }
+
+        return $this->collectionSearches[$url] = array_map(static fn (array $affordance): StoredAffordance => new StoredAffordance(...$affordance), $stored);
     }
 
     /**

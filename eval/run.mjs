@@ -247,7 +247,7 @@ function postMcp(payload, extraHeaders = []) {
     '-H', 'Accept: application/json, text/event-stream',
     ...extraHeaders.flatMap(h => ['-H', h]),
     '--data', JSON.stringify(payload),
-  ], { timeout: 15_000, encoding: 'utf-8' });
+  ], { timeout: 60_000, encoding: 'utf-8' });
 
   if (proc.error || proc.status !== 0 || !proc.stdout) {
     throw new Error(proc.error?.message || `curl exited with ${proc.status}`);
