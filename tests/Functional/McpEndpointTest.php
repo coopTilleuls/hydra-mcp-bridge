@@ -24,6 +24,7 @@ class McpEndpointTest extends WebTestCase
     protected function setUp(): void
     {
         $this->browser = static::createClient();
+        static::getContainer()->get('cache.app')->clear();
     }
 
     /**
@@ -1013,6 +1014,42 @@ class McpEndpointTest extends WebTestCase
         $this->discoverTools($sid, '/books');
         $this->assertSame($names, array_column($this->jsonRpc($sid, 11, 'tools/list')['result']['tools'] ?? [], 'name'), 'Reading never changes the list');
         $this->assertSame([], array_filter($this->lastSseMessages, static fn (array $message): bool => 'notifications/tools/list_changed' === ($message['method'] ?? null)));
+    }
+
+    public function testFlatModeToolListDoesNotRefetchCollectionsOnTheNextRequest(): void
+    {
+        $calls = [];
+        static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
+        static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
+        $this->browser->disableReboot();
+
+        $sid = $this->initializeSession();
+        $first = $this->jsonRpc($sid, 1, 'tools/list')['result']['tools'] ?? [];
+        $this->assertContains('https://localhost/books', array_column($calls, 1));
+
+        $calls = [];
+        $second = $this->jsonRpc($sid, 2, 'tools/list')['result']['tools'] ?? [];
+
+        $this->assertSame($first, $second);
+        $this->assertNotContains('https://localhost/books', array_column($calls, 1));
+    }
+
+    public function testFlatModeSearchCallDoesNotRefetchCollections(): void
+    {
+        $calls = [];
+        static::getContainer()->set('hydra.client', $this->bookReviewsUpstream($calls));
+        static::getContainer()->set(DiscoveryModeResolver::class, new DiscoveryModeResolver(DiscoveryMode::Flat));
+        $this->browser->disableReboot();
+
+        $sid = $this->initializeSession();
+        $this->jsonRpc($sid, 1, 'tools/call', ['name' => 'search_books', 'arguments' => ['title' => 'Dune']]);
+
+        $calls = [];
+        $this->jsonRpc($sid, 2, 'tools/call', ['name' => 'search_books', 'arguments' => ['title' => 'Dune']]);
+
+        $urls = array_column($calls, 1);
+        $this->assertContains('https://localhost/books?title=Dune', $urls);
+        $this->assertNotContains('https://localhost/books', $urls);
     }
 
     public function testFlatModeToolsRunLikeGroupTools(): void

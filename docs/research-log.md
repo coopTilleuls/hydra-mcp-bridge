@@ -133,6 +133,7 @@ Each entry links to its evidence (commits, PRs, result archives).
 - F scaling, mean prompt tokens per task, 19 → 69 → 219 operations: luna 13.2k → 24.1k → 58.7k, gemini 22.0k → 42.7k → 96.5k, deepseek 17.4k → 39.4k → 106.4k, 15/15 everywhere. Listing every tool grows as fast on our own server as B does (luna B 7.9k → 15.6k → 42.8k), so the scaling gap is lazy versus listed, not an artefact of the OpenAPI server. The SEP comparison should use F, not B.
 - Prompt swap, judged tasks, judge applied: luna T2.5 B 0/3 → 3/3 with the rules, A 3/3 → 1/3 without. luna's A > B was the prompt. gemini and deepseek T2.5 fail in every variant (timeouts); the other cells move by one or two runs.
 - Typo: A with `read_api_resource` in the prompt is within noise of the old prompt on every model (luna 20.9k vs 21.2k, gemini median 40.2k both, deepseek median 31.4k vs 31.5k), no invalid tool call either way.
+- Stored grades vs the current grader: only two gemini A T1.2 runs of the March-format grid differ (stored FAIL, current PASS). `analyze.mjs` re-grades response goals on load, so its 51/57 for gemini A is right; a script reading `goalResult` directly gets 49. The night runs have no such drift.
 - Cost of the grid at N=0 (new runs only): luna A $0.106, F $0.063; gemini A $1.056, F $0.843; deepseek A $0.181, F $0.100.
 
 ## 2026-11 — Binding dynamic tools to sub-resources
