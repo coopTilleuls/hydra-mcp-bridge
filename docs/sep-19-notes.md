@@ -36,7 +36,7 @@ Search column: client with the list-all fallback (fork 98b19409dd).
 
 - Flat grows 9–13×, groups stay under 1.7×, same server, same tool definitions, same prompt. Flat already costs more than inline at 69 operations.
 - At 19 operations flat is cheapest (13–22k vs 18–28k for inline; agrees with helloeve).
-- Pass rates on the full grid (/57, judge applied): luna flat 54, inline 57, search 57; gemini 51 / 54 / 49; deepseek 54 / 54 / 52 (search with the list-all fallback). Groups do not cost success.
+- Pass rates on the full grid (/57, judge applied): luna flat 57, inline 57, search 57; gemini 51 / 54 / 49; deepseek 54 / 54 / 52 (flat = F, search with the list-all fallback). Groups do not cost success.
 - First-step prompt (tool definitions): inline grows with the API (luna 1.6k → 3.3k, gemini 4.4k → 6.2k, deepseek 2.9k → 4.7k), search stays flat.
 - Inline and search are indistinguishable end to end from 19 to 519 operations: at 519, luna 26.2k vs 22.4k, deepseek 33.7k vs 35.2k, gemini 33.4k vs 38.9k, and paired by task the sign flips on every model. Identical GS reruns on luna gave 23.0k / 26.6k / 22.4k at 519. Use the first-step probe (deterministic) for the per-step cost, not these means.
 
