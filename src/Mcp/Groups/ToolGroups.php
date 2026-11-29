@@ -35,6 +35,12 @@ final class ToolGroups implements ResetInterface
     /** @var array<string, list<StoredAffordance>> by collection URL */
     private array $collectionSearches = [];
 
+    /** @var array<string, Group>|null */
+    private ?array $groups = null;
+
+    /** @var array<string, list<StoredAffordance>> by class IRI */
+    private array $classOperations = [];
+
     public function __construct(
         #[Autowire(service: 'hydra.client')]
         private readonly HttpClientInterface $hydraClient,
@@ -52,6 +58,10 @@ final class ToolGroups implements ResetInterface
      */
     public function groups(): array
     {
+        if (null !== $this->groups) {
+            return $this->groups;
+        }
+
         $api = $this->api();
         if (null === $api) {
             return [];
@@ -70,7 +80,7 @@ final class ToolGroups implements ResetInterface
             }
         }
 
-        return $groups;
+        return $this->groups = $groups;
     }
 
     /**
@@ -137,6 +147,8 @@ final class ToolGroups implements ResetInterface
         $this->api = null;
         $this->tools = [];
         $this->collectionSearches = [];
+        $this->groups = null;
+        $this->classOperations = [];
     }
 
     /**
@@ -146,7 +158,7 @@ final class ToolGroups implements ResetInterface
     {
         $api = $this->api();
 
-        return null === $api ? [] : $this->parser->extractClassOperations($api['docs'], $group->classId, $api['links']);
+        return null === $api ? [] : $this->classOperations[$group->classId] ??= $this->parser->extractClassOperations($api['docs'], $group->classId, $api['links']);
     }
 
     /**
