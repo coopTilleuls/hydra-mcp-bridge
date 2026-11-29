@@ -20,7 +20,7 @@ Raw material for a comment written by hand. The modelcontextprotocol org require
 - 19 tasks on a books API, 3 models through OpenRouter (gpt-6-luna, gemini-3.5-flash-lite, deepseek-v4.1-flash), reasoning effort low, k=3.
 - Tokens: prompt tokens billed by the provider (input + cache), summed per task. Not a serialization size.
 - Scaling: 19 → 519 operations with extra classes no task touches.
-- Conditions: flat (every tool in `tools/list`), inline (every group in the `load_group` description and enum), search (`find_groups(query)`, catalog out of the prompt).
+- Conditions: flat (the same gateway with every group's tools in `tools/list`, stock OpenCode; an earlier version of these notes used a separate OpenAPI MCP server as flat, which confounded server, schemas and prompt), inline (every group in the `load_group` description and enum), search (`find_groups(query)`, catalog out of the prompt).
 
 ## Numbers
 
@@ -28,14 +28,14 @@ Mean prompt tokens per task, 19 → 519 operations (scaling tasks):
 
 | model | flat | inline | search |
 |---|---|---|---|
-| luna | 7.9k → 81.4k | 17.7k → 26.2k | 23.6k → 22.4k |
-| gemini | 11.7k → 154.9k | 23.2k → 33.4k | 42.6k → 38.9k |
-| deepseek | 10.3k → 154.0k | 28.1k → 33.7k | 44.0k → 35.2k |
+| luna | 13.2k → 125.0k | 17.7k → 26.2k | 23.6k → 22.4k |
+| gemini | 22.0k → 198.5k | 23.2k → 33.4k | 42.6k → 38.9k |
+| deepseek | 17.4k → 228.3k | 28.1k → 33.7k | 44.0k → 35.2k |
 
 Search column: client with the list-all fallback (fork 98b19409dd).
 
-- Flat grows 10–15×, groups stay under 1.7×. Flat loses between 69 and 219 operations.
-- At 19 operations flat is cheapest (agrees with helloeve).
+- Flat grows 9–13×, groups stay under 1.7×, same server, same tool definitions, same prompt. Flat already costs more than inline at 69 operations.
+- At 19 operations flat is cheapest (13–22k vs 18–28k for inline; agrees with helloeve).
 - Pass rates on the full grid (/57, judge applied): luna flat 54, inline 57, search 57; gemini 51 / 54 / 49; deepseek 54 / 54 / 52 (search with the list-all fallback). Groups do not cost success.
 - First-step prompt (tool definitions): inline grows with the API (luna 1.6k → 3.3k, gemini 4.4k → 6.2k, deepseek 2.9k → 4.7k), search stays flat.
 - Inline and search are indistinguishable end to end from 19 to 519 operations: at 519, luna 26.2k vs 22.4k, deepseek 33.7k vs 35.2k, gemini 33.4k vs 38.9k, and paired by task the sign flips on every model. Identical GS reruns on luna gave 23.0k / 26.6k / 22.4k at 519. Use the first-step probe (deterministic) for the per-step cost, not these means.
