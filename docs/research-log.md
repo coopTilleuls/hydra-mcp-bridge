@@ -136,6 +136,21 @@ Each entry links to its evidence (commits, PRs, result archives).
 - Stored grades vs the current grader: only two gemini A T1.2 runs of the March-format grid differ (stored FAIL, current PASS). `analyze.mjs` re-grades response goals on load, so its 51/57 for gemini A is right; a script reading `goalResult` directly gets 49. The night runs have no such drift.
 - Cost of the grid at N=0 (new runs only): luna A $0.106, F $0.063; gemini A $1.056, F $0.843; deepseek A $0.181, F $0.100.
 
+### Cost per run and the per-step model (2026-11-29)
+- Backfill: results older than 2026-11-29 lacked `usage.cost`. `eval/backfill-cost.mjs` reads the raw OpenCode log of each run (`~/hydra-eval/raw`, matched on `sessionId`), recomputes usage with `sumUsage` and writes the cost only when the log's prompt tokens equal the result's. 1728 results filled (grid, GS2, scaling, overhead), none refused, none without a log. Filled results carry `usage.costSource: "raw-log"`. `analyze.mjs --compare <dirs>` prints pass, mean and median prompt tokens, timeouts, ratio to B and mean cost per run.
+- Billed price: `cost = a·uncached input + b·cache read + c·output` fits every luna and gemini run exactly (R² 1.000): luna $0.125 / $0.010 / $0.500 per M, gemini $0.300 / $0.030 / $2.500. deepseek does not (R² 0.956): fitted on its A, F and GS2 runs (2026-11-28 18h to 11-29 05h UTC, R² 1.000, $0.051 / $0.018 / $0.567), B (11-26) was billed 0.30–0.34× that, and during the G run (11-27) the ratio went 1.47 → 0.86 → 0.39 hour by hour. The provider is pinned, so the price itself changed. deepseek costs below are repriced at the stable list (`eval/analysis/cost-fit.mjs reprice`). Prompt tokens are not cost: a cache read bills 8–12× less than uncached input on luna and gemini, about 3× less on deepseek.
+- Grid at N=0, mean cost per run, in thousandths of a dollar: luna B 0.80, F 1.11, G 1.51, GS2 1.75, A 1.87; gemini B 9.25, F 14.8, GS2 17.9, G 18.1, A 18.5; deepseek B 0.90, F 1.76, G 2.07, GS2 2.86, A 3.17. F is the cheapest MCP condition on a small API, partly because its static prefix caches best (luna cache reads: F 65%, G 56%, A 37%).
+- Scaling tasks, mean cost per run, 19 → 69 → 219 → 519 operations (`eval/analysis/cost-scaling.mjs`):
+
+| Model | B | F | G | GS2 |
+|---|---|---|---|---|
+| luna | 0.72 → 1.22 → 2.91 → 5.25 | 0.79 → 1.26 → 2.69 → 5.58 | 1.23 → 1.24 → 1.31 → 1.73 | 1.47 → 1.41 → 1.56 → 1.55 |
+| gemini | 2.57 → 4.62 → 7.74 → 12.96 | 4.48 → 5.54 → 8.57 → 14.71 | 5.52 → 5.86 → 6.06 → 7.06 | 7.82 → 6.98 → 7.70 → 7.90 |
+| deepseek | 0.30 → 0.57 → 1.37 → 3.12 | 0.55 → 0.97 → 2.28 → 4.54 | 0.94 → 0.82 → 0.92 → 1.07 | 1.58 → 1.21 → 1.56 → 1.29 |
+
+- In dollars, listing every tool is cheaper at 19 operations, even at 69, and lazy loading is cheaper from 219; at 519, F costs 3.2× (luna), 2.1× (gemini) and 4.2× (deepseek) what G does. G and GS2 are within 20% of each other at 519, in both directions.
+- Per-step model (`eval/analysis/first-step.mjs`). The first step of any run is the probe's prompt (system prompt, tools, user message), so it is read off the runs, F included. First-step tokens added per extra operation: F 60 (luna), 110 (gemini), 122 (deepseek); B 128–144; G 3.4–3.6, about 17 per group of five operations, the inline group list; GS2 0. Steps per run do not change with size: B 2.0–2.2, F 3.2–3.7, G 3.4–4.3, GS2 4.4–5.5. A run re-sends the catalog at every step, so its catalog cost is steps × tokens per operation × operations: gemini F at 519 operations, 60.3k first step × 3.2 steps ≈ 193k, measured 198.5k. Lazy loading trades about one extra step (G) or one and a half (GS2) for a catalog that does not grow, and that trade wins once the listed catalog outweighs one step's context.
+
 ## 2026-11 — Binding dynamic tools to sub-resources
 
 ### Problem

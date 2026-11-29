@@ -42,6 +42,7 @@ function parseArgs() {
       case '--condition': opts.condition = args[++i]?.toUpperCase(); break;
       case '--scaling': opts.scaling = args[++i]; break;
       case '--overhead': opts.overhead = args[++i]; break;
+      case '--compare': opts.compare = args[++i]; break;
       case '--tasks': opts.tasks = args[++i]?.split(','); break;
     }
   }
@@ -63,7 +64,7 @@ function reEvaluateGoal(result) {
 }
 
 function loadResults(opts) {
-  const paths = opts.overhead ?? opts.scaling;
+  const paths = opts.overhead ?? opts.scaling ?? opts.compare;
   let results = (paths ? resultDirs(paths) : [RESULTS_DIR]).flatMap(loadDir);
   if (!opts.overhead) results = withoutProbes(results);
   if (opts.tasks) results = results.filter(r => opts.tasks.includes(r.taskId));
@@ -287,6 +288,12 @@ function passCount(runs) {
 
 const meanPrompt = runs => Math.round(mean(runs.map(r => promptTokens(r.usage))));
 
+// usage.cost is what OpenRouter billed, logged since 2026-11-29: a mean over only some runs would not compare.
+function meanCost(runs) {
+  const costs = runs.map(r => r.usage?.cost);
+  return costs.every(c => typeof c === 'number') ? Math.round(mean(costs) * 1e6) / 1e6 : '';
+}
+
 export function computeComparison(results) {
   const groups = {};
   for (const r of results) {
@@ -303,7 +310,10 @@ export function computeComparison(results) {
       condition,
       pass: passCount(runs),
       meanPromptTokens: meanPrompt(runs),
+      medianPromptTokens: Math.round(median(runs.map(r => promptTokens(r.usage)))),
+      timeouts: runs.filter(r => r.timedOut).length,
       vsB: baseline > 0 ? (meanPrompt(runs) / baseline).toFixed(2) + 'x' : 'N/A',
+      meanCostUsd: meanCost(runs),
     };
   });
 }
@@ -413,6 +423,13 @@ function main() {
     const scaling = computeScaling(results);
     if (opts.format === 'csv') console.log(toCsv(scaling));
     else printTable('M8: Mean prompt tokens per run, by API size', scaling);
+    return;
+  }
+
+  if (opts.compare) {
+    const comparison = computeComparison(results);
+    if (opts.format === 'csv') console.log(toCsv(comparison));
+    else printTable('M7: Conditions compared (prompt tokens per run, vs B)', comparison);
     return;
   }
 

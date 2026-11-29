@@ -6,13 +6,14 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const run = (condition, prompt, { pass = true, calls = [], extraResources = 0, taskId = 'T2.1' } = {}) => ({
+const run = (condition, prompt, { pass = true, calls = [], extraResources = 0, taskId = 'T2.1', timedOut = false, cost = null } = {}) => ({
   taskId,
   condition,
   modelSlug: 'openrouter/openai/gpt-6-luna',
   extraResources,
+  timedOut,
   goalResult: { pass },
-  usage: { inputTokens: prompt, cacheReadTokens: 0, cacheCreationTokens: 0, outputTokens: 100, promptTokens: prompt },
+  usage: { inputTokens: prompt, cacheReadTokens: 0, cacheCreationTokens: 0, outputTokens: 100, promptTokens: prompt, cost },
   clientToolCalls: calls.map(([tool, status = 'completed']) => ({ tool, status })),
 });
 
@@ -51,10 +52,24 @@ test('comparison lists every condition with mean prompt tokens and the ratio to 
   ]);
 
   assert.deepEqual(rows, [
-    { agent: 'openrouter/openai/gpt-6-luna', condition: 'A', pass: '1/2', meanPromptTokens: 300, vsB: '3.00x' },
-    { agent: 'openrouter/openai/gpt-6-luna', condition: 'B', pass: '2/2', meanPromptTokens: 100, vsB: '1.00x' },
-    { agent: 'openrouter/openai/gpt-6-luna', condition: 'GS', pass: '1/1', meanPromptTokens: 600, vsB: '6.00x' },
+    { agent: 'openrouter/openai/gpt-6-luna', condition: 'A', pass: '1/2', meanPromptTokens: 300, medianPromptTokens: 300, timeouts: 0, vsB: '3.00x', meanCostUsd: '' },
+    { agent: 'openrouter/openai/gpt-6-luna', condition: 'B', pass: '2/2', meanPromptTokens: 100, medianPromptTokens: 100, timeouts: 0, vsB: '1.00x', meanCostUsd: '' },
+    { agent: 'openrouter/openai/gpt-6-luna', condition: 'GS', pass: '1/1', meanPromptTokens: 600, medianPromptTokens: 600, timeouts: 0, vsB: '6.00x', meanCostUsd: '' },
   ]);
+});
+
+test('comparison reports the median, the timeouts and the mean billed cost', () => {
+  const [row] = computeComparison([
+    run('F', 100, { cost: 0.01 }), run('F', 200, { cost: 0.02 }), run('F', 900, { timedOut: true, cost: 0.06 }),
+  ]);
+
+  assert.deepEqual([row.meanPromptTokens, row.medianPromptTokens, row.timeouts, row.meanCostUsd], [400, 200, 1, 0.03]);
+});
+
+test('mean cost stays blank when a run was written before costs were logged', () => {
+  const [row] = computeComparison([run('F', 100, { cost: 0.01 }), run('F', 100)]);
+
+  assert.equal(row.meanCostUsd, '');
 });
 
 test('scaling has one row per size with the mean prompt tokens of each condition', () => {
