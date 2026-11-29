@@ -38,7 +38,7 @@ for m in $MODELS; do
   for t in $TASKS; do run $R/f-grid F $t $m; done
   echo "F grid done $m $(date -u +%T)"
 done
-for n in 10 40 100; do
+for n in ${F_SIZES:-10 40 100}; do
   echo "=== N=$n $(date -u +%T)"
   resize
   for m in $MODELS; do
