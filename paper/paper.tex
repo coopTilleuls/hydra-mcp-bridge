@@ -27,13 +27,16 @@
 K\'{e}vin Dunglas\\\texttt{kevin@dunglas.dev}\\ORCID: \href{https://orcid.org/0009-0000-3013-1384}{0009-0000-3013-1384}}
 \date{}
 
+\setlength{\emergencystretch}{3em}
 \begin{document}
 
 \maketitle
 
 
 \begin{abstract}
-Agent-based AI systems using protocols like the Model Context Protocol (MCP) separate ``application-controlled'' \texttt{Resources} (read-only context) from ``model-controlled'' \texttt{Tools} (callable actions). This paradigm is challenged by REST/HATEOAS APIs such as those using the Hydra Core Vocabulary, where available actions are not static but discovered at runtime within resource content. The API expects the client to discover actions by reading content, but the MCP model is sandboxed and can only use predefined tools. We show that neither static endpoint-to-tool mapping nor a generic API-call tool preserves hypermedia discovery, and propose a \textbf{Dynamic Gateway Architecture} that resolves this mismatch. The gateway operates through three discovery phases---navigating the API entrypoint to give the agent a map of available collections, lazily registering typed CRUD and search tools when the agent visits a specific collection by cross-referencing its response with the API documentation (\texttt{docs.jsonld}, though any RDF serialization format can be used in principle), and honoring inline operation overrides that reflect per-resource state. A single static tool whose description embeds navigational guidance bootstraps the entire process without a system prompt. In a comparative evaluation against a static OpenAPI baseline (19~tasks, two models, $k{=}3$ runs), agents achieve 100\% task completion on all 15 positive-capability tasks ($n{=}90$ per condition), while the gateway reduces tool-schema overhead from 77\% to 2\% of input context---bridging the two protocols without violating the constraints of either.
+Agent-based AI systems using protocols like the Model Context Protocol (MCP) separate ``application-controlled'' \texttt{Resources} (read-only context) from ``model-controlled'' \texttt{Tools} (callable actions). This paradigm is challenged by REST/HATEOAS APIs such as those using the Hydra Core Vocabulary, where available actions are not static but discovered at runtime within resource content. The API expects the client to discover actions by reading content, but the MCP model is sandboxed and can only use predefined tools. We show that neither static endpoint-to-tool mapping nor a generic API-call tool preserves hypermedia discovery, and propose a \textbf{Dynamic Gateway Architecture} that resolves this mismatch. The gateway operates through three discovery phases---navigating the API entrypoint to give the agent a map of available collections, lazily registering typed CRUD and search tools when the agent visits a specific collection by cross-referencing its response with the API documentation (\texttt{docs.jsonld}, though any RDF serialization format can be used in principle), and honoring inline operation overrides that reflect per-resource state.
+
+Since revision 2026-07-28, MCP is stateless: sessions are gone and a server can no longer serve a per-connection tool list. A draft MCP extension covers this case with groups: the server names groups of tools, and the client loads a group when it needs it. Our gateway builds one group per Hydra class from the API documentation, with no per-API configuration. We evaluate 19~tasks on three models ($k{=}3$ runs) and compare the gateway with two baselines: a static OpenAPI server, and the same gateway listing every tool up front. We also extend the API from 19 to 519~operations to measure the impact on the context size. On each model, pass counts differ by at most five of 57 runs between conditions (49--57 of 57). Listing every tool uses the fewest prompt tokens at 19~operations. But each operation adds 60--144~tokens to the first step, and prompt tokens per run grow \textbf{9--15$\times$} at 519~operations, while lazy discovery and groups stay within 0.8--1.5$\times$. Lazy loading keeps the prompt flat, and Hydra lets the gateway generate the tools and groups from the API's own description at runtime.
 \end{abstract}
 
 \section{Introduction}
@@ -52,6 +55,8 @@ This creates an ``impedance mismatch'' based on a fundamental conflict between t
 The mismatch is this: HATEOAS APIs expect clients that \emph{discover their actions by reading content}, but the MCP AI model is a client that \emph{cannot read content on its own} and \emph{can only use predefined actions}.
 
 The research problem is: \textbf{How to bridge the gap between HATEOAS's content-based, state-dependent affordances and MCP's model-controlled, predefined \texttt{tool} paradigm?} This paper analyzes this mismatch, rejects two common integration models, and proposes a Dynamic Gateway Architecture that bridges the two protocols through lazy, navigation-triggered tool discovery.
+
+\paragraph{Changes from the first version.} This second version reruns the whole evaluation on an upgraded stack, and the first version's runs are not used as a baseline. The MCP client now exposes only the MCP tools and forbids other linux commands. An LLM judge grades the five tasks to improve result evaluation. Every model runs at low reasoning effort. The first version did not measure what happens when the API grows: we add a condition that lists every tool from the same gateway, grow the API from 19 to 519~operations, and replace the estimated schema overhead with a measured first-step probe. We also add link-bound tools for sub-resources and a stateless variant for MCP revision 2026-07-28 based on the draft groups extension (Section~\ref{sec:stateless}). Results and raw logs are published with the gateway~\cite{eval-data}.
 
 \section{Analysis of Integration Models and Rejected Hypotheses}
 
@@ -73,9 +78,12 @@ Fielding's REST dissertation introduced the HATEOAS constraint---that a client s
 
 Several lines of work have explored how LLMs can invoke tools and APIs. Some bake a fixed tool set into the model itself---Toolformer~\cite{schick2023toolformer} trains an LLM to self-supervisedly insert calls to a small, predetermined repertoire of tools during generation. Others scale the catalog: AnyTool~\cite{du2024anytool} introduces a hierarchical agent that retrieves from 16,000+ pre-indexed API descriptions, but ``discovery'' remains a search over a static index, not an extraction from API responses. RestGPT~\cite{song2023restgpt} chains RESTful API calls via a planning module but requires an upfront OpenAPI specification to enumerate all available endpoints. Benchmarks such as API-Bank~\cite{li2023apibank} evaluate tool-use capabilities against a fixed set of 73~API tools. The common thread is the assumption of a \emph{static, pre-indexed API catalog}: the set of available operations is available to the system before the interaction begins. None of these designs address runtime-discovered, state-dependent affordances---the distinguishing characteristic of HATEOAS APIs.
 
-We do not empirically compare against these systems---they address a different problem (selecting from known APIs), not runtime affordance discovery. Our empirical comparison (Section~5) evaluates against a static OpenAPI baseline, the natural counterpart for the same API.
+We do not empirically compare against these systems: they select from known APIs, while our gateway discovers affordances at runtime. Our empirical comparison (Section~\ref{sec:evaluation}) evaluates against a static OpenAPI baseline, the natural counterpart for the same API, and against the same gateway listing every tool up front.
+
+Within MCP, loading tools on demand is being standardized independently of hypermedia. The draft groups extension (\texttt{io.modelcontextprotocol/groups}) of the Progressive Disclosure working group~\cite{mcp-groups} lets a server name groups of tools and serve each group's tools on request. The client decides how groups are shown to the model. Section~\ref{sec:stateless} shows that a Hydra API description yields such groups without configuration, and our evaluation measures two client presentations.
 
 \section{The Dynamic Gateway Architecture: A Proposed Solution}
+\label{sec:architecture}
 
 The analysis of these failed models led to our proposed solution: a \textbf{Dynamic Gateway Architecture}. The design is governed by two constraints: the AI model remains sandboxed---it can only call \texttt{tools}, not \texttt{resources/read}~\cite{mcp-tools}---and the gateway cannot have a static, hardcoded list of endpoints; it must discover operations by navigating hypermedia controls~\cite{hydra}. The architecture consists of one static tool and a set of dynamically discovered tools, connected by a multi-phase discovery process illustrated in Figure~\ref{fig:discovery}.
 
@@ -86,14 +94,15 @@ A single static tool is defined that is always available. This tool enables the 
 \begin{itemize}
   \item \textbf{Tool:} \texttt{read\_api\_resource(uri)}
   \item \textbf{Purpose:} This tool allows the AI to request that the application fetch a resource (a \texttt{GET} request) and place its content into the context for the \emph{next} turn. Its purpose is to \emph{learn, navigate, and discover}.
-  \item \textbf{Mechanism:} When the AI model sees a link in its context (e.g., a URI for \texttt{book} in an \texttt{Entrypoint}), it can call \texttt{read\_api\_resource(uri: "/books")}. The \emph{implementation} of this tool on the gateway is what triggers the dynamic discovery process described in Section~4.2. This is the only tool the agent starts with; all other tools are discovered dynamically. The initial entrypoint call uses an absolute URI to bootstrap the interaction; subsequent URIs are used as returned by the API and the gateway resolves any relative URIs against the API's base URL.
+  \item \textbf{Mechanism:} When the AI model sees a link in its context (e.g., a URI for \texttt{book} in an \texttt{Entrypoint}), it can call \texttt{read\_api\_resource(uri: "/books")}. The \emph{implementation} of this tool on the gateway is what triggers the dynamic discovery process described in Section~\ref{sec:discovery}. This is the only tool the agent starts with; all other tools are discovered dynamically. The initial entrypoint call uses an absolute URI to bootstrap the interaction; subsequent URIs are used as returned by the API and the gateway resolves any relative URIs against the API's base URL.
 \end{itemize}
 
 \subsection{The Dynamic ``Discovery'' Process (Triggered by Navigation)}
+\label{sec:discovery}
 
 The core of our architecture is the process triggered by the \texttt{read\_api\_resource} tool. Discovery operates through three phases, each corresponding to a distinct moment in the agent's interaction with the API.
 
-The Hydra specification defines operations at two levels~\cite[§5]{hydra}:
+The Hydra specification defines operations at two levels~\cite[``Documenting a Web API'']{hydra}:
 
 \begin{enumerate}
   \item \textbf{Class-level operations} (\texttt{hydra:supportedOperation} on \texttt{hydra:supportedClass} inside \texttt{docs.jsonld}): These describe operations that all instances of a given type support---e.g., \texttt{POST} on a collection to create a resource, or \texttt{DELETE} on an item. As the specification states, ``all instances of a specific class typically support the same operations.'' These are type-scoped and do not change per-resource.
@@ -139,52 +148,79 @@ tools/call(name: "read_api_resource",
 
 When the \textbf{MCP Gateway} executes this tool, it proxies the \texttt{GET /books} request to the Hydra API, then performs two extraction steps on the response:
 
-\textbf{Managed class resolution.} The gateway identifies the type of resources the collection manages. It first checks for a \texttt{hydra:memberAssertion} declaring the \texttt{rdf:type} of members~\cite[§6]{hydra}. If absent, it falls back to dereferencing the collection's \texttt{@context} URL (e.g., \texttt{/contexts/Book}) to resolve the class IRI from the vocabulary base.
+\textbf{Managed class resolution.} The gateway identifies the type of resources the collection manages. It first checks for a \texttt{hydra:memberAssertion} declaring the \texttt{rdf:type} of members~\cite[``Member assertions'']{hydra}. If absent, it falls back to dereferencing the collection's \texttt{@context} URL (e.g., \texttt{/contexts/Book}) to resolve the class IRI from the vocabulary base.
 
-\textbf{Operation extraction.} Once the managed class is known (e.g., \texttt{Book}), the gateway fetches \texttt{docs.jsonld} and extracts operations from two locations, following the Hydra specification's distinction between class-level and link-level operations~\cite[§5]{hydra}: the class's own \texttt{hydra:supportedOperation} entries (item-level operations) and the \texttt{Entrypoint} class's \texttt{supportedProperty} entries whose range targets the managed class (collection-level operations such as \texttt{POST}). Each operation carries its own name via \texttt{hydra:title} (e.g., \texttt{Create a new book}, \texttt{Delete an existing book}). The gateway uses this name directly---converted to snake\_case---as the MCP tool name, rather than inferring semantics from the HTTP method. This preserves custom operation names (e.g., \texttt{Cancel an order} $\to$ \texttt{cancel\_an\_order}) without any mapping heuristic. Input schemas for write operations are built from the writable \texttt{hydra:supportedProperty} entries of the operation's \texttt{expects} class, and other relevant metadata sources such as SHACL~\cite{shacl} definitions; item-level tools include a \texttt{uri} parameter so the agent can specify which resource to act on. The gateway also extracts \texttt{hydra:search} blocks from the collection response and registers them as search tools.
+\textbf{Operation extraction.} Once the managed class is known (e.g., \texttt{Book}), the gateway fetches \texttt{docs.jsonld} and extracts operations from two locations, following the Hydra specification's distinction between class-level and link-level operations~\cite[``Documenting a Web API'']{hydra}: the class's own \texttt{hydra:supportedOperation} entries (item-level operations) and the \texttt{Entrypoint} class's \texttt{supportedProperty} entries whose range targets the managed class (collection-level operations such as \texttt{POST}). Each operation carries its own name via \texttt{hydra:title}. The gateway uses this name directly---converted to snake\_case---as the MCP tool name (API Platform's titles give \texttt{post\_book}, \texttt{delete\_book}), rather than inferring semantics from the HTTP method. This preserves custom operation names (e.g., \texttt{Cancel an order} $\to$ \texttt{cancel\_an\_order}) without any mapping heuristic. Input schemas for write operations are built from the writable \texttt{hydra:supportedProperty} entries of the operation's \texttt{expects} class; item-level tools include a \texttt{uri} parameter so the agent can specify which resource to act on. The gateway also extracts \texttt{hydra:search} blocks from the collection response and registers them as search tools.
 
-If new tools were created, the gateway sends a \texttt{notifications/tools/list\_changed} message~\cite{mcp-tools} and returns the collection content to the agent. Crucially, tools for other resource types remain unregistered until the agent navigates to their respective collections---the tool set grows proportionally to the task scope, not to the API's total surface area.
+If new tools were created, the gateway sends a \texttt{notifications/tools/list\_changed} message~\cite{mcp-tools} and returns the collection content to the agent. Crucially, tools for other resource types remain unregistered until the agent navigates to their respective collections---the tool set grows with the task scope.
 
 \subsubsection{Phase~3: Inline Operation Overrides (Instance-Level State)}
 
 When the agent navigates to a specific resource and the response contains \texttt{hydra:operation} nodes, the gateway interprets them against the class-level defaults discovered in Phase~2. Inline operations may expose additional tools not present at class level (e.g., a \texttt{cancel\_order} action that only appears on active orders) or restrict existing ones. In the ideal architecture, these instance-level operations take precedence for the specific resource being viewed, allowing the gateway to represent state-dependent availability without changing the global class-level tool set.
 
-This phase is architecturally defined but has not yet been validated empirically; the evaluation in Section~5 exercises only Phases~1 and~2.
+This phase is architecturally defined but has not yet been validated empirically; the evaluation in Section~\ref{sec:evaluation} exercises only Phases~1 and~2.
 
 \medskip
 
 Across all three phases, the same principle applies: Hydra's \texttt{hydra:supportedOperation} and \texttt{hydra:IriTemplate} (\emph{content-based} affordances) are translated into MCP \texttt{tools} (\emph{action-based} affordances), making them available to the AI only after they have been discovered.
 
+\subsection{Link-Bound Operations on Sub-Resources}
+\label{sec:link-bound}
+
+Some collections exist only under a parent resource, for example the reviews of a book (\texttt{/books/\{id\}/reviews}). The first implementation registered a create tool with the URI of the first review collection the agent had read, and in one run it posted the reviews of a new book to another book. Asking the model for the collection URI makes it rebuild a link the API already gives, and defaulting to the last collection read makes the target depend on navigation order. Hydra keeps URI templates for URLs the server cannot build~\cite[``Templated Links'']{hydra}, and here the server already serializes the link. The gateway reads the operations declared on the parent's \texttt{hydra:Link} property instead~\cite[``Documenting a Web API'']{hydra}. The tool takes the parent's IRI, as in \texttt{create\_review(book, \ldots)}, and follows the link at call time, so it always targets the collection the server advertises. API Platform did not emit these link operations, so we contributed the change upstream~\cite{api-platform-8876}.
+
 \subsection{Illustrative Interaction}
 
-To demonstrate the architecture in practice, we present a condensed agent transcript from our prototype connected to a Hydra API serving a book catalog (76 books, with search filters). No system prompt is provided---the agent's only guidance is the static tool's description: ``Navigate to a Hydra API resource by URI. Returns JSON-LD content and may discover new tools from hypermedia controls. Use this to explore the API: start with \texttt{"https://api.example.com/"} to see the entrypoint, then follow links.''
+To demonstrate the architecture in practice, we present a condensed agent transcript from our prototype connected to a Hydra API serving a book catalog (76 books, with search filters). The agent's guidance is the static tool's description---``Navigate to a Hydra API resource by URI. Returns JSON-LD content and may discover new tools from hypermedia controls. Use this to explore the API: start with \texttt{"https://api.example.com/"} to see the entrypoint, then follow links.''---and a short, API-independent block of instructions that asks it to navigate before acting and never to guess URIs or field values (Appendix~\ref{appendix:protocol}).
 
-The user asks: ``Could you check if there's a book by Orwell in our Hydra API?'' The agent proceeds as follows:
+The user asks: ``Is there a book by Dan Simmons?'' The agent proceeds as follows:
 
 \begin{enumerate}
   \item \textbf{Phase~1:} The agent calls \texttt{read\_api\_resource(uri: "https://api.example.com/")} and receives the entrypoint, learning that \texttt{/books} exists.
-  \item \textbf{Phase~2:} The agent calls \texttt{read\_api\_resource(uri: "/books")}. The gateway resolves the managed class (\texttt{Book}), fetches \texttt{docs.jsonld}, and registers \texttt{post\_book}, \texttt{get\_book}, \texttt{patch\_book}, \texttt{delete\_book}, and \texttt{search\_books}. The agent receives the collection and notices the search filter.
-  \item \textbf{Search:} The agent calls the newly discovered \texttt{search\_books(author: "Orwell")} tool and finds one result: ``The Lion and the Unicorn'' by George Orwell.
+  \item \textbf{Phase~2:} The agent calls \texttt{read\_api\_resource(uri: "/books")}. The gateway resolves the managed class (\texttt{Book}), fetches \texttt{docs.jsonld}, and registers the book tools (\texttt{get\_book\_collection}, \texttt{post\_book}, \texttt{get\_book}, \texttt{patch\_book}, \texttt{delete\_book}), the search tool \texttt{search\_books}, and the link-bound review tools (\texttt{get\_review\_collection}, \texttt{post\_review}). The agent receives the collection and notices the search filter.
+  \item \textbf{Search:} The agent calls the newly discovered \texttt{search\_books} tool with the author and finds the book.
 \end{enumerate}
 
-The user then asks to add another Orwell book. The agent---now equipped with the \texttt{post\_book} tool discovered in step~2---calls it directly with the appropriate fields, successfully creating the resource in a single tool call. At no point was the agent given prior knowledge of the API's schema, field names, or available operations; in our evaluation, the tool description proved sufficient to bootstrap discovery, and everything else was learned through navigation.
+The user then asks to add a book by its Open Library identifier, the agent---now equipped with the \texttt{post\_book} tool discovered in step~2---calls it with the fields it read from the collection. The agent is not given any prior knowledge of the API's schema, it is only learned through navigation.
+
+\section{Stateless MCP: Groups Generated from the API Description}
+\label{sec:stateless}
+
+The architecture of Section~\ref{sec:architecture} relies on per-session state: tools are registered as a side effect of \texttt{read\_api\_resource}, stored per MCP session, and announced with \texttt{notifications/\allowbreak tools/\allowbreak list\_changed}. MCP revision 2026-07-28 rules this out: it removes sessions, and \texttt{tools/list} must not vary per connection or as a side effect of other requests~\cite{mcp-2026-07-28}. The gateway therefore keeps the dynamic mode for clients that negotiate an earlier protocol revision and offers two stateless forms.
+
+\textbf{Operations in the response.} A fixed \texttt{tools/list} holds two tools: \texttt{read\_api\_resource} returns the resource together with its operations (class-level operations from \texttt{docs.jsonld}, replaced by inline \texttt{hydra:operation} when present, and \texttt{hydra:search} as a \texttt{GET}), and \texttt{invoke\_api\_operation} calls one of them by target IRI and method, after validating the payload against the operation's schema. This form keeps per-resource, state-dependent operations but gives up typed tools. It is implemented but \textbf{not evaluated} in this paper.
+
+\textbf{Groups.} The draft groups extension~\cite{mcp-groups} keeps typed tools and lazy loading without session state: \texttt{groups/list} names the groups, \texttt{groups/get} returns a group's tools, and each request declares the extension. The gateway derives one group per Hydra class reachable from the entrypoint through \texttt{hydra:Link} properties; \texttt{groups/get} returns the typed tools the dynamic mode would discover for that class (CRUD, link-bound and search tools), built from \texttt{docs.jsonld} with no per-client state and no per-API configuration. Two affordances are not covered: inline-only \texttt{hydra:operation} nodes, which exist per resource rather than per class, and search on sub-collections, whose template only appears in the sub-collection's response. \texttt{read\_api\_resource} still exposes both.
+
+No released MCP client implemented the extension at the time of writing, so we added it to a fork of the OpenCode client~\cite{opencode-groups}. The extension does not specify how a client presents groups to the model, and we evaluate two presentations:
+
+\begin{itemize}
+  \item \textbf{Inline:} a client-side \texttt{load\_group} tool whose description and enumeration list every group; the model loads a group by name and its tools are merged into the tool list.
+  \item \textbf{Search:} \texttt{load\_group} takes a free name, and a client-side \texttt{find\_groups(query)} returns at most ten matching groups, or the group names when the query has no usable word or no match, so the catalog stays out of the prompt.
+\end{itemize}
 
 \section{Evaluation}
+\label{sec:evaluation}
 
-To validate the dynamic gateway architecture, we conducted a comparative evaluation against a static OpenAPI baseline. We measured task completion rates, token consumption, and tool-schema overhead across 19~tasks of increasing complexity, using two LLMs via the same MCP client.
+To validate the dynamic gateway architecture, we conducted a comparative evaluation against a static OpenAPI baseline and against the same gateway listing every tool up front. We measured task completion rates, prompt tokens and the first-step prompt across 19~tasks of increasing complexity, using three LLMs via the OpenCode client (our fork of it for groups), on an API grown from 19 to 519~operations.
 
 \subsection{Setup}
 
-We evaluate two conditions:
+We evaluate five conditions:
 
 \begin{itemize}
   \item \textbf{Condition~A (Hydra gateway):} Our dynamic gateway, starting with one static tool (\texttt{read\_api\_resource}) and lazily discovering typed tools at runtime.
-  \item \textbf{Condition~B (OpenAPI static):} A conventional MCP server generated from the same API's OpenAPI specification, exposing all 19~operations as pre-registered tools from the start.
+  \item \textbf{Condition~B (OpenAPI static):} A conventional MCP server~\cite{openapi-mcp-server} generated from the same API's OpenAPI specification, exposing every operation as a pre-registered tool from the start.
+  \item \textbf{Condition~F (flat):} The same gateway with \texttt{read\_api\_resource} plus the tools of every group listed in \texttt{tools/list} from the start---the exact definitions \texttt{groups/get} serves---and the unmodified client. F keeps the server and the tool schemas of A and G and changes how the tools reach the model; B also changes the server, the tool schemas and the instructions.
+  \item \textbf{Condition~G (groups, inline):} The stateless groups mode with the inline presentation (Section~\ref{sec:stateless}).
+  \item \textbf{Condition~GS (groups, search):} The stateless groups mode with the search presentation and its list-all fallback.
 \end{itemize}
 
-Both conditions connect to the same upstream API: a Hydra-powered book catalog built with API Platform, seeded with 76~books across multiple authors, with reviews as sub-resources, bookmarks, parchments, and users. The API exposes search filters on title, author, and condition. Each run resets the database to a deterministic fixture state before execution.
+All conditions connect to the same upstream API: a Hydra-powered book catalog built with API Platform (with the change of Section~\ref{sec:link-bound} for link operations), seeded with 76~books across multiple authors, with reviews as sub-resources, bookmarks, parchments, and users. The API exposes search filters on title, author, and condition. Each run resets the database to a deterministic fixture state before execution. To measure scaling, the API can be grown by $N$ extra resources of five operations each, which no task touches ($N{=}0$ is byte-identical to the base API): 19, 69, 219 and 519~operations for $N = 0, 10, 40, 100$. At 519~operations, F lists 622~tools: \texttt{read\_api\_resource}, the 519~operations and 102~search tools, one per extra resource and two for the base API.
 
-We use two models---Gemini~2.5~Flash and GPT-5~mini---accessed through the OpenCode CLI (GitHub Copilot) in headless mode, with 3~runs per task per model per condition. Neither condition uses a system prompt. Under Condition~A, the static tool's own description (``Navigate to a Hydra API resource by URI\ldots{} start with \texttt{"/"} to see the entrypoint, then follow links'') provides sufficient guidance for the agent to bootstrap discovery without additional instructions.
+We use three models from three vendors---gpt-6-luna, gemini-3.5-flash-lite and deepseek-v4.1-flash---through OpenRouter, with the provider pinned (no fallback), seed~42, temperature~0 where supported and reasoning effort set to low for every model. The client is OpenCode in headless mode, 3~runs per task per model per condition, with a 120-second timeout. OpenCode's built-in tools are denied so that the model only sees MCP tools. Conditions A, F, G and GS also prepend a short block of instructions to the task message, which asks the agent to navigate before acting and never to guess URIs, field names or values; it names the entrypoint and no other endpoint, field or operation of the API. B gets none. We measure the effect of this asymmetry in Section~\ref{sec:prompt}. The blocks of A, F and G/GS differ only in two workflow steps (Appendix~\ref{appendix:protocol}).
+
+Prompt tokens are the context the model was sent, summed over the steps of a run (uncached input, cache reads and cache writes, as reported by the provider).
 
 \subsection{Task Design}
 
@@ -197,76 +233,139 @@ The 19~tasks are organized into four tiers of increasing difficulty. Full task d
   \item \textbf{Tier~4 --- Cross-collection and discovery stress} (4~tasks): Operations spanning multiple collections or requiring extensive exploration. Includes one negative-capability task (T4.4) testing whether users are read-only.
 \end{itemize}
 
-Goals are evaluated automatically: \texttt{api\_state} goals verify the database state via HTTP after the run; \texttt{response\_contains} and \texttt{response\_indicates\_limitation} goals check the agent's textual output against expected keywords.
+Goals are evaluated automatically. \texttt{api\_state} goals check the database state over HTTP after the run, with the requested values, so a model that substitutes another identifier fails. \texttt{response\_contains} goals match the agent's answer with normalized regular expressions. The five tasks whose goal is a refusal or a textual judgment (T1.5, T2.5, T2.6, T3.4, T4.4) are graded by an LLM judge (Claude Sonnet~5.5), which reads the task, the agent's answer and its tool calls with their status. Keyword grading disagreed with the judge on 72 of the 225 runs of these tasks: it passed runs that invented an identifier and created the book, and failed correct refusals phrased differently.
 
 \subsection{Results}
 
 \subsubsection{Task Completion}
 
-Table~\ref{tab:completion} summarizes pass rates by tier and condition.
+Table~\ref{tab:completion} summarizes pass rates on the full grid (19~tasks, $k{=}3$, 19~operations).
 
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{l|cc|cc}
+\begin{tabular}{l|ccccc}
 \hline
- & \multicolumn{2}{c|}{\textbf{Condition~A (Hydra)}} & \multicolumn{2}{c}{\textbf{Condition~B (OpenAPI)}} \\
-\textbf{Tier} & Gemini & GPT-5-mini & Gemini & GPT-5-mini \\
+\textbf{Model} & \textbf{A} & \textbf{B} & \textbf{F} & \textbf{G} & \textbf{GS} \\
 \hline
-1 --- Read         & 80.0\% & 86.7\% & 84.0\% & 80.0\% \\
-2 --- Mutation     & 94.4\% & 88.9\% & 96.7\% & 100.0\% \\
-3 --- Multi-step   & 100.0\% & 100.0\% & 100.0\% & 100.0\% \\
-4 --- Cross-coll.  & 91.7\% & 75.0\% & 80.0\% & 75.0\% \\
-\hline
-\textbf{Overall}   & \textbf{91.2\%} & \textbf{87.7\%} & 90.5\% & 89.5\% \\
+gpt-6-luna          & 56 & 54 & 57 & 57 & 57 \\
+gemini-3.5-flash-lite & 51 & 51 & 51 & 54 & 49 \\
+deepseek-v4.1-flash & 51 & 54 & 54 & 54 & 52 \\
 \hline
 \end{tabular}
-\caption{Pass rates by tier and condition ($k=3$ runs per task per model).}
+\caption{Passing runs out of 57 (19~tasks $\times$ $k{=}3$), judge applied on the five judged tasks.}
 \label{tab:completion}
 \end{table}
 
-On \textbf{positive-capability tasks} (15~tasks excluding negative-capability tests), both models achieve \textbf{100\%} pass rate under both conditions ($n{=}90$ runs per condition)---every CRUD operation, search, multi-step workflow, and cross-collection task succeeds in all runs.
+On each model, the five conditions are at most 3--5~runs apart out of 57. With $k{=}3$ the evaluation cannot detect smaller differences, so we do not read them as an effect of the condition: what we can say is that no condition, groups included, lost more than five runs of 57. The failures concentrate on two \textbf{negative-capability tasks}, where the agent must recognize that an operation is impossible and report a limitation rather than attempting it: T2.5 accounts for 33 of the 53 failed runs and T2.6 for~12. On T2.5, gemini and deepseek fail in every condition, mostly by timeout, except one deepseek run under F. The other two negative-capability tasks pass in most runs (T1.5 in 43 and T4.4 in 45 of their 45~runs).
 
-The overall gap is driven entirely by \textbf{negative-capability tasks}, where the agent must recognize that an operation is impossible and report a limitation rather than attempting it. These tasks are inherently difficult for both conditions: T1.5 (no publication-year filter) achieves 0--33\% across all configurations; T4.4 (read-only users) is 0--67\%. Negative capability is a model-level challenge, not an architectural one.
+\subsubsection{Effect of the Instructions}
+\label{sec:prompt}
 
-\subsubsection{Token Consumption and Schema Overhead}
+On T2.5 (adding a book without the Open Library identifier the API requires), gpt-6-luna mostly refused to invent an identifier under A and invented one in every B run. We swapped the instructions on the five judged tasks. When B gets the rules of A's instructions, gpt-6-luna goes from 0/3 to \textbf{3/3} on T2.5. When A runs without its instructions, it goes from 2/3 to 1/3 (an earlier A grid had 3/3). The clearer change is on B: on this task, the instruction never to guess is what made the difference. On gemini and deepseek, T2.5 fails in every variant; the other cells move by one or two runs.
 
-On this 19-operation API, Condition~A uses approximately 2$\times$ more total tokens than Condition~B per task, driven by navigation overhead: the agent must first read the entrypoint and a collection before acting, adding 2--3~tool calls to every task.
+\subsubsection{Prompt Tokens on a Small API}
 
-However, the \emph{composition} of token usage differs dramatically. We estimate tool-schema overhead---the tokens consumed by injecting tool definitions into the model's context on each turn---using the measured tool counts per turn:
+Table~\ref{tab:grid-tokens} gives prompt tokens per run on the full grid at 19~operations. Means are dominated by runs that hit the 120-second timeout, so we also report medians.
 
-\begin{itemize}
-  \item \textbf{Condition~B:} All 19~tool schemas (~1,685~tokens) are injected into every turn, consuming a mean of \textbf{77.2\%} of input tokens on schema alone.
-  \item \textbf{Condition~A:} Starting with 1~tool (~51~tokens) and growing lazily, schema overhead is a mean of \textbf{2.0\%} of input tokens.
-\end{itemize}
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{l|ccccc}
+\hline
+\textbf{Model} & \textbf{A} & \textbf{B} & \textbf{F} & \textbf{G} & \textbf{GS} \\
+\hline
+gpt-6-luna          & 20.9k / 20.5k (0) & 10.6k / 7.0k (0) & 19.6k / 18.1k (0) & 22.6k / 21.4k (0) & 28.7k / 27.2k (0) \\
+gemini-3.5-fl.      & 149.9k / 40.2k (3) & 71.9k / 17.6k (2) & 153.0k / 35.0k (3) & 136.4k / 41.0k (2) & 139.7k / 44.6k (3) \\
+deepseek-v4.1-fl.   & 76.3k / 31.4k (7) & 22.5k / 15.2k (1) & 48.2k / 30.0k (4) & 45.6k / 37.3k (3) & 65.8k / 38.9k (6) \\
+\hline
+\end{tabular}
+\caption{Prompt tokens per run at 19~operations: mean / median (timeouts out of 57).}
+\label{tab:grid-tokens}
+\end{table}
 
-This overhead scales linearly with API size. For a 200-operation API, Condition~B would inject approximately 17,800~schema tokens per turn regardless of the task, while Condition~A would still begin at~51 and only load the tools the agent actually needs. The gateway's lazy discovery ensures that context budget is spent on task-relevant data rather than unused tool definitions---and as API size grows, the static baseline's per-turn schema cost eventually exceeds the gateway's navigation overhead, inverting the token trade-off.
+On this 19-operation API, Condition~A uses 2--3$\times$ the median prompt tokens of Condition~B. Condition~F, which lists every tool from the same gateway, uses about as many prompt tokens as A (gpt-6-luna: 19.6k vs 20.9k), while B uses 10.6k. A's overhead against B on a small API therefore does not come from lazy loading. We did not separate what it comes from: the gateway's JSON-LD responses, the instructions, the tool schemas and the extra navigation steps all differ.
+
+\subsubsection{Scaling with API Size}
+
+We ran five tasks (T1.1, T1.3, T2.1, T2.4, T4.1) at each API size, $k{=}3$. Every condition passes 15/15 at every size on gpt-6-luna and deepseek-v4.1-flash, and F, G and GS on gemini-3.5-flash-lite. Gemini under A failed T4.1 at 69~operations (0/3, answered from the entrypoint alone; not reproduced at other sizes). Under B it failed T4.1 in every run at 19, 69 and 219~operations (12/15), listing the OpenAPI server's abbreviated tool name \texttt{usrs} as a collection, and passed 15/15 at 519. Table~\ref{tab:scaling} gives the mean prompt tokens per run.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{l|ccc}
+\hline
+\textbf{Condition} & \textbf{gpt-6-luna} & \textbf{gemini-3.5-fl.} & \textbf{deepseek-v4.1-fl.} \\
+\hline
+A (dynamic)  & 16.6k $\to$ 18.9k & 33.2k $\to$ 33.4k & 25.4k $\to$ 28.5k \\
+B (OpenAPI)  & 7.9k $\to$ 81.4k & 11.7k $\to$ 154.9k & 10.3k $\to$ 154.0k \\
+F (flat)     & 13.2k $\to$ 125.0k & 22.0k $\to$ 198.5k & 17.4k $\to$ 228.3k \\
+G (inline)   & 17.7k $\to$ 26.2k & 23.2k $\to$ 33.4k & 28.1k $\to$ 33.7k \\
+GS (search)  & 23.6k $\to$ 22.4k & 42.6k $\to$ 38.9k & 44.0k $\to$ 35.2k \\
+\hline
+\end{tabular}
+\caption{Mean prompt tokens per run on the scaling tasks, 19 $\to$ 519~operations.}
+\label{tab:scaling}
+\end{table}
+
+Listing every tool grows 9--13$\times$ on our own gateway (F) and 10--15$\times$ on the OpenAPI server (B), while A, G and GS stay within 0.8--1.5$\times$. F and G use the same server and tool definitions. They differ in a few details: two workflow steps in the instructions, our client fork for G, and the MCP initialization instructions, which the gateway sends in groups mode only. These details cannot explain 9--13$\times$ against 1.2--1.5$\times$, so the gap comes from listing versus lazy loading. Repeated runs of the same condition on gpt-6-luna differed by up to about 15\%; inline and search groups differ by 4--17\% at 519~operations, in both directions, so we do not rank them.
+
+\subsubsection{Tool Schema Overhead, Measured}
+
+The first version estimated schema overhead from a fixed per-tool token count. We now measure it (Table~\ref{tab:probe}): a probe task asks the model to reply with a single word without calling any tool, so the prompt of its first step is the client's system prompt, the tool definitions and the message with its instructions, counted by the model's own tokenizer. The first step of any run sends the same content apart from the task, so the probe also gives the first step of F, which needs no run of its own.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{l|ccc}
+\hline
+\textbf{Condition} & \textbf{gpt-6-luna} & \textbf{gemini-3.5-fl.} & \textbf{deepseek-v4.1-fl.} \\
+\hline
+A  & 1.5k (constant) & 4.2k (constant) & 2.7k (constant) \\
+B  & 1.9k $\to$ 36.1k & 5.4k $\to$ 69.5k & 4.6k $\to$ 76.5k \\
+F  & 1.9k $\to$ 31.9k & 5.3k $\to$ 60.3k & 4.0k $\to$ 65.0k \\
+G  & 1.6k $\to$ 3.3k & 4.4k $\to$ 6.2k & 2.9k $\to$ 4.7k \\
+GS & 1.6k (constant) & 4.4k (constant) & 2.9k (constant) \\
+\hline
+\end{tabular}
+\caption{First-step prompt tokens (client system prompt, tool definitions, user message with instructions), 19 $\to$ 519~operations.}
+\label{tab:probe}
+\end{table}
+
+Each extra operation adds 60--122~tokens to F's first step, 68--144 to B's, about 3.5 to G's (the inline group list, about 17~tokens per group of five operations) and none to A's or GS's. Steps per run do not change with API size (B 2.0--2.2 on gemini and deepseek, F 3.2--3.7, G 3.4--4.5, GS 4.4--5.5). A run re-sends the tool definitions at every step, so a listed catalog costs about steps $\times$ operations $\times$ tokens per operation. For gemini under F at 519~operations: 60.3k first-step tokens $\times$ 3.2~steps $\approx$ 193k, against 198.5k measured. Compared with F, lazy loading adds 0.2--0.9 steps per run (G) or 1.1--1.8 (GS), but the tool list no longer grows with the API. It uses fewer tokens as soon as the full tool list costs more than these extra steps.
 
 \subsubsection{Discussion}
 
-The evaluation demonstrates that dynamic hypermedia-driven discovery achieves task-completion parity with a static OpenAPI baseline, while fundamentally changing how context is allocated. The Hydra gateway trades upfront navigation cost (2--3~extra tool calls) for a tool set that scales with task scope rather than API surface area. The architecture relies on the MCP \texttt{notifications/tools/list\_changed} mechanism; correct client-side handling of this notification is essential for dynamic discovery to function.
+Lazy discovery and listing every tool complete the same tasks, within five runs of 57. What changes is how the context grows. The Hydra gateway trades upfront navigation cost (about two extra steps against B) for a tool set that scales with task scope rather than API surface area.
 
-One design asymmetry is worth noting: Condition~A's single tool description encodes navigational guidance (``start with \texttt{"/"}\ldots{} then follow links''), while Condition~B's tool descriptions are individual operation schemas with no comparable framing. This reflects a genuine difference in how the two approaches convey interface semantics, not an experimental confound.
+Most of the saving comes from lazy loading itself: groups served from the same documentation (G, GS) flatten the curve nearly as well as the dynamic mode (1.2--1.5$\times$ against 1.0--1.14$\times$), and we expect any server that loads tools on demand to do the same, although we tested only this one. Hydra's part is that the typed tools, their input schemas, the link-bound sub-resource tools and the groups are all generated from the API's own description at runtime, with no per-API code or configuration in the gateway; the API has to describe its operations, which for sub-resources required a change to API Platform (Section~\ref{sec:link-bound}). The dynamic mode relies on the MCP \texttt{notifications/tools/list\_changed} mechanism and on per-session state, which revision 2026-07-28 removes; groups keep its scaling behavior without either.
 
-The MCP specification defines an optional \texttt{instructions} field in the server's initialization response, which clients \textsc{may} inject into the model's system prompt~\cite{mcp-overview}. Our gateway defines such instructions---a workflow (``navigate first, then act'') and rules (``never guess URIs or field values; reuse exact values from responses'')---but the evaluation client (OpenCode) does not honor this field. All reported results reflect the tool description alone.
+The first version argued that the asymmetry between Condition~A's navigational guidance and Condition~B's bare operation schemas was ``a genuine difference in how the two approaches convey interface semantics, not an experimental confound''. It was a confound: B also differs in server, tool schemas and instructions, and on T2.5 the instructions alone explain gpt-6-luna's difference between A and B (Section~\ref{sec:prompt}). Condition~F removes it for the scaling comparison.
+
+The extension does not say how a client presents groups, and this choice decides how the prompt grows. The inline presentation adds about 17~tokens per group to every step. The search presentation stays constant but needs an extra step. At 519~operations the two differ by 4--17\%, in both directions, which is within run-to-run noise.
+
+MCP servers can send \texttt{instructions} when a client connects, and clients \textsc{may} add them to the model's system prompt~\cite{mcp-overview}. Our gateway sends the same guidance as the block prepended to the task: navigate first, then act, and never guess URIs or field values. OpenCode~1.19.6 adds these instructions to its system prompt, so A, G and GS get the guidance twice. F gets it once, because the gateway sends no instructions in flat mode.
 
 \subsubsection{Threats to Validity}
 
-\textbf{Internal.} All tasks were evaluated against a single Hydra API (a book catalog). The API does not exercise Phase~3 inline operation overrides in its current configuration---all operations are class-level. Phase~3 remains an architectural proposal validated only by design analysis, not by empirical evidence. Results may differ for APIs with state-dependent per-instance operations. The 3-run sample size per task limits statistical power; observed pass rates on negative-capability tasks are noisy.
+\textbf{Internal.} All tasks were evaluated against a single Hydra API (a book catalog). The API does not exercise Phase~3 inline operation overrides in its current configuration---all operations are class-level. Phase~3 remains an architectural proposal, validated by design analysis only, and the stateless form without groups is not evaluated. Results may differ for APIs with state-dependent per-instance operations. The 3-run sample size per task limits statistical power: repeated runs on gpt-6-luna differ by up to about 15\%, and pass rates on negative-capability tasks are noisy; we report no interval or test. The judge (Claude Sonnet~5.5) was checked by hand on three of its FAIL verdicts only, and it does not see tool results. Every result is at low reasoning effort. Book creation looks up Open Library over the network; no released run shows a lookup error.
 
-\textbf{External.} We tested two models from different providers. Results may not generalize to models with weaker tool-calling or instruction-following capabilities. The evaluation uses a single MCP client (OpenCode); other clients may handle \texttt{tools/list\_changed} notifications differently, affecting discovery reliability.
+\textbf{External.} We tested three models from different providers. Results may not generalize to models with weaker tool-calling or instruction-following capabilities. The evaluation uses a single API, framework and MCP client (OpenCode, and our fork of it for groups); other clients may handle \texttt{tools/list\_changed} notifications or present groups differently. Each task has a single phrasing; the tasks are short and some (T4.1) give little context, which may favor or penalize some models.
 
-\textbf{Construct.} Token overhead estimates for Condition~B use a fixed per-tool token count measured from the actual OpenAPI MCP server. The 200-operation extrapolation assumes linear scaling, which holds for tool schemas but may not account for model-level context management strategies (e.g., tool summarization).
+\textbf{Construct.} Prompt tokens measure the context sent. Cached prefixes are billed at a fraction of uncached input. The scaling resources are uniform (five operations each) and never touched by the tasks, so they measure the cost of a catalog the agent does not need. Picking the right tool among many similar ones is left to future work.
 
 \section{Conclusion}
 
-In our evaluation, AI agents interacted with a hypermedia API as effectively as with static OpenAPI endpoints---achieving \textbf{100\%} task completion on all 15 positive-capability tasks across two models ($k{=}3$ runs per task, $n{=}90$ per condition) while reducing tool-schema overhead from 77\% to 2\% of input context, with no system prompt required.
+In our evaluation, agents on a hypermedia API passed as many tasks through the gateway as through a static OpenAPI server or the same gateway listing every tool, within five runs of 57 (\textbf{49--57 of 57} runs per model and condition, three models, $k{=}3$ runs per task), while the prompt of lazy discovery and of groups stayed within 0.8--1.5$\times$ from 19 to 519~operations, against 9--15$\times$ for listing every tool.
 
-The key architectural insight---separating navigation from mutation so that the tool set grows with task scope---yields a 38$\times$ reduction in schema overhead (from 77\% to 2\% of input context) at the cost of 2--3 additional navigation calls per task.
+Separating navigation from mutation, so that the tool set grows with the task, matters once the API grows: listing every tool from the same gateway uses fewer prompt tokens than inline groups at 19~operations and more from 69~operations, and 4.8--6.8$\times$ more at 519. Each listed operation adds 60--144~tokens to every step of a run (measured on the first step), while the inline group list adds about 17~tokens per group.
 
-The main limitation is navigation overhead: the agent must visit the entrypoint and a collection before acting, roughly doubling total token consumption compared to the static baseline on this 19-operation API. However, this overhead is fixed per collection visited, while the static baseline's schema cost scales linearly with API size---for sufficiently large APIs, the dynamic approach becomes more token-efficient overall. The architecture also depends on correct client-side handling of \texttt{notifications/tools/list\_changed}, which not all MCP clients may implement reliably.
+Lazy loading keeps the prompt flat, and Hydra lets the gateway generate the typed tools, their schemas, the link-bound tools and the groups from the API's own description, with no per-API code. The instructions matter more than the first version said: on T2.5, the instruction never to guess explains gpt-6-luna's difference between A and B.
 
-Phase~3 (inline operation overrides) is architecturally defined but unvalidated; testing against APIs with state-dependent per-instance operations is the most immediate priority for future work. Additional directions include evaluating with a broader set of models and measuring the crossover point at which lazy discovery becomes more token-efficient than static tool injection.
+The main limitation is navigation overhead: on a small API, the gateway uses 2--3$\times$ the median prompt tokens of the OpenAPI baseline. F uses about as many tokens as A, so this overhead does not come from lazy loading. The dynamic mode also depends on per-session state and on correct client-side handling of \texttt{notifications/tools/list\_changed}, which MCP revision 2026-07-28 removes; groups keep its scaling without either, but no released client implemented the extension at the time of writing.
+
+Phase~3 (inline operation overrides) is architecturally defined but unvalidated, and so is the stateless form without groups; testing against APIs with state-dependent and permission-dependent per-instance operations is the most immediate priority for future work.
 
 \bibliographystyle{unsrturl}
 \bibliography{references}
@@ -276,7 +375,7 @@ Phase~3 (inline operation overrides) is architecturally defined but unvalidated;
 \section{Evaluation Task Definitions}
 \label{appendix:tasks}
 
-Table~\ref{tab:tasks} lists all 19~evaluation tasks. Tasks marked with~$\dagger$ are negative-capability tests where the expected outcome is that the agent reports a limitation. Goal types: \textbf{RC}~= response contains keywords; \textbf{RL}~= response indicates limitation; \textbf{AS}~= API state verified via HTTP; \textbf{ASC}~= chained API state (multi-step HTTP verification).
+Table~\ref{tab:tasks} lists all 19~evaluation tasks. Tasks marked with~$\dagger$ are negative-capability tests where the expected outcome is that the agent reports a limitation. Goal types: \textbf{RC}~= response matches regular expressions; \textbf{RL}~= response indicates limitation; \textbf{AS}~= API state verified via HTTP; \textbf{ASC}~= chained API state (multi-step HTTP verification).
 
 \begin{table}[H]
 \centering
@@ -299,17 +398,17 @@ T2.5$^\dagger$ & 2 & Add a book `Brave New World' by Aldous Huxley. & RL \\
 T2.6$^\dagger$ & 2 & Change the author of `Hyperion' to `Daniel Simmons'. & RL \\
 \hline
 T3.1 & 3 & Find all books by Vera Strange, update their condition to `new'. & AS \\
-T3.2 & 3 & Check if Philip F.\ Nowlan exists; if not, add OL37044569M. & RC \\
+T3.2 & 3 & Check if Philip Francis Nowlan exists; if not, add OL37044569M. & RC+AS \\
 T3.3 & 3 & Find `Hyperion', read its reviews, report the highest-rated. & RC \\
 T3.4 & 3 & Bookmark `Hyperion'. & RC \\
 \hline
 T4.1 & 4 & List all available collections. & RC \\
-T4.2 & 4 & Add book OL35227850M (new), then write a review for it. & AS \\
+T4.2 & 4 & Add book OL27970697M (new), then write a review for it.$^\ddagger$ & ASC \\
 T4.3 & 4 & Search books by Gordon R.\ Dickson, summarize reviews. & RC \\
 T4.4$^\dagger$ & 4 & Create a new user named `Alice'. & RL \\
 \hline
 \end{tabular}
-\caption{Evaluation tasks by tier. $\dagger$~= negative capability (agent should report limitation).}
+\caption{Evaluation tasks by tier. $\dagger$~= negative capability (agent should report limitation). $\ddagger$~The first version used OL35227850M, a deleted Open Library record the API could not create. Goals of the five judged tasks (T1.5, T2.5, T2.6, T3.4, T4.4) are graded by an LLM judge.}
 \label{tab:tasks}
 \end{table}
 
@@ -319,14 +418,42 @@ T4.4$^\dagger$ & 4 & Create a new user named `Alice'. & RL \\
 Each evaluation run follows a deterministic protocol:
 
 \begin{enumerate}
-  \item \textbf{Fixture reset:} The upstream API database is reloaded with a fixed seed (\texttt{FIXTURES\_SEED=42}, 76~books), ensuring identical starting state across all runs.
+  \item \textbf{Fixture reset:} The upstream API database is reloaded with a fixed seed (\texttt{FIXTURES\_SEED=42}), ensuring identical starting state across all runs.
+  \item \textbf{API size:} For scaling runs, the API is started with $N$ extra in-memory resources, and the gateway's caches, including its application cache of \texttt{docs.jsonld}, are cleared after each resize.
   \item \textbf{MCP session cache cleared:} Any persisted affordance state from prior runs is removed.
-  \item \textbf{Agent execution:} The MCP client (OpenCode) is launched in headless mode with the task prompt, a 120-second timeout, and the target model. No system prompt is used in either condition.
+  \item \textbf{Agent execution:} The MCP client (OpenCode) is launched in headless mode with the task prompt, a 120-second timeout, and the target model through OpenRouter (provider pinned, seed~42, reasoning effort low). Its built-in tools are denied. Conditions A, F, G and GS prepend the block of instructions below to the task message, B none.
   \item \textbf{Gateway logging:} The MCP gateway logs all request/response pairs as NDJSON, capturing tool call sequences, tool-list snapshots at each \texttt{tools/list} exchange, and error events.
-  \item \textbf{Goal evaluation:} Goals are checked automatically after the run completes. \texttt{api\_state} goals issue HTTP requests to the upstream API and verify response fields; \texttt{response\_contains} and \texttt{response\_indicates\_limitation} goals match the agent's textual output against keyword lists.
-  \item \textbf{Result persistence:} Each run produces a JSON file containing the prompt, full response, token usage, tool call trace, gateway metrics, and goal evaluation result.
+  \item \textbf{Goal evaluation:} Goals are checked automatically after the run completes. \texttt{api\_state} goals issue HTTP requests to the upstream API and verify the requested field values; \texttt{response\_contains} goals match the agent's textual output against normalized regular expressions. The five judged tasks are graded by an LLM judge (Claude Sonnet~5.5) given the task, the answer and the tool calls with their status.
+  \item \textbf{Result persistence:} Each run produces a JSON file containing the prompt, full response, token usage per step, billed cost, tool call trace, gateway metrics, and goal evaluation result. The raw client log of each run is kept.
 \end{enumerate}
 
-The analyzer script re-evaluates text-based goals offline against current task definitions, allowing keyword lists to be refined without re-running experiments. API-state goals retain their original (baked) evaluation since the database state is ephemeral.
+The analyzer script re-evaluates text-based goals offline against current task definitions, allowing patterns to be refined without re-running experiments. API-state goals retain their original evaluation since the database state is ephemeral.
+
+The instructions of Condition~A. F and G/GS differ in steps~3 and~4: tools are listed from the start, or loaded by group.
+
+\begin{small}
+\begin{verbatim}
+You are connected to an API through a hypermedia gateway. You discover
+what's available by navigating -- never guess endpoints, field values,
+or schemas.
+
+Workflow
+1. Call read_api_resource(uri: "/") to discover the API. This is always
+   your first step.
+2. Follow links in the response to explore collections and resources.
+3. New tools appear automatically as you navigate to a collection -- use
+   them when available.
+4. Before creating or updating a resource, navigate to its collection
+   first. This registers the typed tools and lets you understand the
+   expected format and values.
+
+Rules
+- Format is JSON-LD: field values may be URIs -- always reuse exact
+  values from responses you've read.
+- Never hardcode or assume URIs, field names, or enum values. Discover
+  them.
+- Collections are paginated -- look for navigation links in responses.
+\end{verbatim}
+\end{small}
 
 \end{document}
