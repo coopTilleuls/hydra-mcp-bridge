@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 
 import { TASKS } from './tasks.mjs';
 
-export const JUDGE_MODEL = 'sonnet';
+export const JUDGE_MODEL = 'claude-sonnet-5-5';
 const CONCURRENCY = 2;
 const ARG_LIMIT = 400;
 const TIMEOUT_MS = 180_000;
